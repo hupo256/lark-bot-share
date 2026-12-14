@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lark AI task result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "taskState", "rootCauseLayer", "evidence", "summary", "checks", "changedFiles", "warnings", "blockers", "owner", "failureKind", "nextStep", "report", "groupReply", "detailDoc", "followUps", "apiDoc", "apiBlocker", "webChangeAfter"],
+  "properties": {
+    "apiBlocker": {
+      "type": ["object", "null"],
+      "description": "接口阻塞（lib/lark-api-blocker）：{ title 一句话现象, askTo 要 @ 的后端名字, screenshot 报错截图绝对路径或 null, detail markdown 说明 }；没有填 null",
+      "additionalProperties": false,
+      "required": ["title", "askTo", "screenshot", "detail"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "askTo": { "type": "array", "items": { "type": "string" } },
+        "screenshot": { "type": ["string", "null"] },
+        "detail": { "type": "string", "minLength": 1 }
+      }
+    },
+    "apiDoc": {
+      "type": ["object", "null"],
+      "description": "接口对接文档（lib/lark-api-doc）：{ markdown 全量对接文档, ask 对后端说的一句（齐了 null）, askTo 要 @ 的后端名字 }；不涉及接口对接填 null",
+      "additionalProperties": false,
+      "required": ["markdown", "ask", "askTo"],
+      "properties": {
+        "markdown": { "type": "string", "minLength": 1 },
+        "ask": { "type": ["string", "null"] },
+        "askTo": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "report": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "description": "结构化群回复（代答 / 实测 / 改码完成都可填；群里无事可说填 null）：代码按条目算第一行，不要在这里排版",
+      "properties": {
+        "subject": { "type": ["string", "null"], "description": "第一行的对象（实测的环境 / 流程）；代答可 null" },
+        "answer": { "type": ["string", "null"], "description": "代答 / 判断类的一两句直接回答；实测类可 null" },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mark", "name", "note", "evidence", "scope"],
+            "properties": {
+              "mark": { "type": "string", "enum": ["ok", "not_usable", "not_done", "na"] },
+              "name": { "type": "string", "minLength": 1 },
+              "note": { "type": ["string", "null"] },
+              "evidence": { "type": "string", "enum": ["pre", "browser", "code", "none"] },
+              "scope": { "type": ["string", "null"], "enum": ["this_round", "after_delivery", null], "description": "this_round = 本轮做的；after_delivery = 交付后的流程（合 dev / test、部署、提测、QA 验收），改码单不发群" }
+            }
+          }
+        }
+      },
+      "required": ["subject", "answer", "items"]
+    },
+    "groupReply": {
+      "type": ["string", "null"],
+      "description": "report 装不下时的一段人话（没有条目的纯结论）；有 report 就填 null"
+    },
+    "detailDoc": {
+      "type": ["string", "null"],
+      "description": "给对方的材料（markdown：curl / 复现步骤 / 清单），bot 建成 Lark 文档、群里只放链接；没有填 null"
+    },
+    "followUps": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["owner", "items"],
+        "properties": {
+          "owner": { "type": "string", "minLength": 1 },
+          "items": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        }
+      },
+      "description": "要别人跟进的点，按人分组；没有填 null"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["done", "done_with_warnings", "no_change_needed", "blocked", "failed", "waiting_confirmation"],
+      "description": "no_change_needed：经核对确认本仓（前端）无对应改动，需求属后台 API / 别的仓 / 别的职责；changedFiles 填 []，summary 说明为何本仓无需改动，owner 尽量指向承接方，nextStep 给「转 X 处理」"
+    },
+    "taskState": {
+      "type": ["string", "null"],
+      "enum": ["diagnosing", "root_cause_confirmed", "awaiting_owner_fix", "fix_verifying", "completed", null],
+      "description": "诊断状态机（防线1）：diagnosing 待诊断 → root_cause_confirmed 根因已确认 → awaiting_owner_fix 待对应端修复 → fix_verifying 修复验证中 → completed 已完成。无 root_cause_confirmed 不得改业务代码。缺陷类任务必填；非缺陷/纯需求任务可填 null"
+    },
+    "otherPortsPending": {
+      "type": ["array", "null"],
+      "items": { "type": "string" },
+      "description": "bug 表的单、涉及端口除了前端还有别的端（BE / App…）时：前端改完后别的端还要做的，列端名（如 [\"BE\"]）；别的端只答了口径、早改完了、这次只剩前端 → []；不是 bug 表的单或只涉及前端填 null"
+    },
+    "webChangeAfter": {
+      "type": ["boolean", "null"],
+      "description": "停在 waiting_confirmation / blocked 等别人（产品拍板 / 后端改接口）时，他们定完 / 做完后前端还要不要改：要改 true，不用改 false，拿不准 null；其它状态填 null"
+    },
+    "rootCauseLayer": {
+      "type": ["string", "null"],
+      "enum": ["frontend-logic", "frontend-data", "backend-data", "backend-contract", "product-spec", "cross-boundary", null],
+      "description": "根因所在层（防线2）：frontend-logic 前端逻辑 / frontend-data 前端数据层(mapper) / backend-data 后端数据错 / backend-contract 后端契约缺口 / product-spec 产品口径 / cross-boundary 跨层。判定：API 已错前端仅展示→backend-*；API 对 mapper 错→frontend-data；数据层对 UI 组合错→frontend-logic。取不到证据→填 null 并置 taskState=diagnosing，禁止猜测修复"
+    },
+    "evidence": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "description": "高风险字段（金额/状态/权限）或 rootCauseLayer=backend-* 时的结构化证据链（防线2）；沿 API→schema/mapper→state→UI 定位首个出错位置",
+      "properties": {
+        "userSeenValue": { "type": "string", "minLength": 1, "description": "用户实际看到的错误值" },
+        "apiActualValue": { "type": "string", "minLength": 1, "description": "API 实际返回值（Network/日志证据）" },
+        "contractExpectedValue": { "type": "string", "minLength": 1, "description": "契约/产品口径应有的值" },
+        "dataFlowFirstErrorLocation": { "type": "string", "minLength": 1, "description": "数据链上首个出错位置（如「API 响应 availableTrialFee 字段」）" }
+      },
+      "required": ["userSeenValue", "apiActualValue", "contractExpectedValue", "dataFlowFirstErrorLocation"]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "checks": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "changedFiles": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "实现和风险分级必需检查已完成，但额外视觉验收、无关历史门禁等非阻塞验证未完成时逐条列出；仅 done_with_warnings 使用"
+    },
+    "blockers": {
+      "type": ["array", "null"],
+      "items": { "type": "string", "minLength": 1 },
+      "description": "status=blocked/waiting_confirmation 时逐条列出缺什么 / 卡在哪个环节 / 需要谁补；其它状态填 null"
+    },
+    "owner": {
+      "type": ["string", "null"],
+      "description": "可推断到的责任人或角色（如 产品 / QA / 设计），用于回群 @ 提示；推断不到填 null"
+    },
+    "failureKind": {
+      "type": ["string", "null"],
+      "enum": ["tool", "env", "permission", "requirement", null],
+      "description": "status=failed 时的失败归因：tool 工具失败 / env 环境失败 / permission 权限失败 / requirement 需求不清；非 failed 填 null"
+    },
+    "nextStep": {
+      "type": ["string", "null"],
+      "description": "status=failed/blocked/waiting_confirmation 时给人的下一步建议（一句话，人能照做）；done/done_with_warnings 填 null"
+    }
+  }
+}

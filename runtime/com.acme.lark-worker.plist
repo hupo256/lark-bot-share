@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.acme.lark-worker</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/github/lark-bot/runtime/launchd-node.sh</string>
+    <string>/Users/you/github/lark-bot/runtime/lark-worker.mjs</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/you/github/acme-web</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Applications/ChatGPT.app/Contents/Resources:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LARK_LOG_FILE</key>
+    <string>/Users/you/Library/Logs/acme-lark/worker.log</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/you/Library/Logs/acme-lark/worker.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/you/Library/Logs/acme-lark/worker.log</string>
+</dict>
+</plist>

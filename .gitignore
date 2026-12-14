@@ -1,0 +1,131 @@
+.DS_Store
+*.log
+node_modules
+
+# 本机配置与运行态：含 appToken / chat_id / 群内容，只留在本机
+runtime/*.local.json
+runtime/lark-tasks/
+runtime/lark-attachments/
+runtime/lark-audits/
+runtime/lark-replay/
+runtime/lark-ship-cli/
+runtime/lark-ship-e2e.jsonl
+runtime/lark-failures/
+runtime/lark-bugtable-state.json
+runtime/lark-worker-state.json
+runtime/lark-bugtable-poller-state.json
+runtime/lark-bug-record-baselines.json
+runtime/lark-doctor-state.json
+runtime/lark-ai-outage.json*
+runtime/lark-deployed-head.json
+runtime/lark-qa-run/
+runtime/lark-self-fix/
+runtime/lark-deploy-watch/
+runtime/lark-wave/
+# 测试号登录态（tools/env-login.mjs，token 文件 0600）
+runtime/lark-env-login/
+# bug 工作流运行态（aven 11-01）：项目群绑定表、bug 发现档位 / 断点、手动修占用标记，及损坏时留证的副本
+runtime/lark-project-chats.json*
+runtime/lark-bug-watch.json*
+runtime/lark-bug-record-baselines.json*
+runtime/lark-bug-claims.json*
+# 对话层运行态（aven 11-01）：发件簿、回复义务、负责人 persona、人员画像、日汇总断点
+runtime/lark-outbox/
+runtime/lark-obligations/
+runtime/persona/
+runtime/people.json
+runtime/lark-digest-state.json
+# acme 日报发送记账 + bug 状态快照（aven 11-02）
+runtime/lark-daily-report-state.json
+# 闲置群自动退出：群活跃记账（aven 11-02）
+runtime/lark-chat-activity-state.json
+runtime/lark-duty-state.json
+runtime/lark-mail-relay-state.json
+runtime/lark-forwarded-mail.json*
+# PRD 缓存每日备份的结果记账（aven 11-14，含被拦文件的路径）
+runtime/lark-prd-cache-backup-state.json
+runtime/lark-name-lookup-state.json
+# 数字分身的观察账（aven 11-16，lib/lark-twin-ledger）：别人 @ 负责人的话、负责人自己在群里说的话
+runtime/lark-twin-observations.jsonl*
+runtime/lark-twin-shadow.jsonl*
+runtime/lark-twin-labels.json
+runtime/lark-twin-watch-state.json
+# 分身群消息资料包（aven 12-04，lib/lark-twin-pack）
+runtime/lark-twin-packs/
+# 讨论的进度（aven 12-08，lib/lark-discussion）
+runtime/lark-discussions/
+# 用户凭证重新授权的记账（bug-watch / mail-relay 的重新授权流程写的本机状态）
+runtime/lark-user-reauth-state.json
+
+# Claude Code 会话 / 权限设置（审批动作随手写入，本机数据）
+.claude/
+runtime/lark-gateway-alive-state.json
+# 端到端时延记账（aven 11-02）
+runtime/lark-latency.jsonl
+# 睡眠区间缓存（lib/lark-sleep-intervals，aven 11-26）
+runtime/lark-sleep-intervals.json
+# 「见过的消息」账本（aven 11-19，lib/lark-seen-messages）：建过任务的消息 id
+runtime/lark-seen-messages.jsonl*
+# 实战反馈：负责人纠错清单、决策日志（aven 11-05，含群消息原文）
+runtime/lark-corrections.jsonl
+runtime/lark-decisions.jsonl
+runtime/lark-incidents.jsonl
+runtime/lark-check-ledger.jsonl
+runtime/lark-test-runs.jsonl
+# 负责人维护的固定知识（环境与部署等，含内部站点 / 流程，aven 11-02）
+runtime/knowledge/
+runtime/livesite-replay/
+# 应用令牌缓存的锁目录 / 原子写临时文件（lib/lark-tenant-token，11-03；缓存本身由 *.local.json 覆盖）
+runtime/lark-tenant-token.local.json.*
+# 临时备份与一次性调试输出（不进仓库）
+runtime/*.bak-*
+runtime/pr02263-test-menus.json
+
+# 本地消息镜像（aven 11-21，lib/lark-msg-mirror）：bot 所在会话收到的消息原文 + 覆盖账，保留 15 天
+runtime/lark-msg-mirror/
+
+# 前台影子记录（aven 11-21，lib/lark-front-desk；gateway 按记录时间留 15 天）、档案每日补归纳的状态（lib/lark-archive-summarize；输出 .log 已被 *.log 覆盖）
+runtime/lark-front-shadow.jsonl*
+# 分身判断的原样输入、回归题候选（aven 12-08，lib/lark-twin-inputs / lib/lark-fixture-candidates）：真实群消息，不进仓库
+runtime/lark-twin-inputs.jsonl*
+runtime/lark-fixture-candidates/
+runtime/lark-archive-summarize-state.json
+# 分身私聊轮询的状态（aven 11-23，lib/lark-twin-dm）
+runtime/lark-twin-dm-state.json
+# 分身旁观按新评分规则重对的结果（aven 11-23，scripts/lark-twin-regrade.mjs；另存、不替换线上的对分）
+runtime/lark-twin-regrade*.jsonl
+runtime/lark-front-eval/
+runtime/lark-bug-comments.json
+runtime/lark-asks.json
+runtime/lark-report-outbox/
+runtime/claude-at/
+
+# 分身回放考试的输出（本机数据）
+runtime/lark-twin-exam*
+runtime/*.bak-*
+runtime/lark-twin-replay/
+# 会话收件箱（lib/lark-session-inbox，aven 12-04）：话题里回会话问的话，含群消息原文
+runtime/lark-session-inbox/
+# 负责人私信会话的记录（lib/lark-principal-session-store）和它的锁
+runtime/lark-principal-sessions.json*
+runtime/lark-principal-session-runs.jsonl
+# 网页版 Lark：群 id ↔ 网页会话 id 的缓存（lib/lark-web-send）
+runtime/lark-web-feeds.json
+
+# 12-10 打包分享前检查补的：运行状态、发版排队、会话占用、盘点用的原始素材（有的含真实消息）
+runtime/lark-ai-quota.json
+runtime/lark-bug-record-links.json
+runtime/lark-disk-usage-state.json
+runtime/lark-frontend-slot/
+runtime/lark-principal-daily.jsonl
+runtime/lark-project-roster.json
+runtime/lark-session-claims/
+runtime/lark-session-switch.json
+runtime/lark-ship-queue/
+runtime/lark-user-call-state.json
+runtime/lark-worktree-gc-state.json
+runtime/finish-work-*/
+runtime/fixture-sources-*/
+runtime/followup-report-*/
+runtime/rules-baseline-*/
+runtime/share-export/

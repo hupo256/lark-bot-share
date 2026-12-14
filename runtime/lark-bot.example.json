@@ -1,0 +1,55 @@
+{
+  "project": "PR-00000",
+  "title": "示例项目",
+  "botAppId": "cli_xxxxxxxxxxxxxxxx",
+  "botOpenId": "ou_bot_xxx",
+  "notifyOpenId": "ou_owner_xxx",
+  "allowedOpenIds": [
+    "ou_owner_xxx"
+  ],
+  "taskMentionOpenIds": [
+    "ou_owner_xxx"
+  ],
+  "allowedChatIds": "auto",
+  "consumerRoot": "/path/to/your/repo",
+  "aiExecutor": "claude",
+  "claudeModel": "claude-opus-5-5",
+  "claudeEffort": "high",
+  "people": {
+    "小明": {
+      "openId": "ou_xiaoming_xxx",
+      "role": "后端",
+      "projects": {
+        "PR-00000": "后端"
+      }
+    }
+  },
+  "twin": {
+    "batches": [
+      "group"
+    ],
+    "rehearse": [
+      "group"
+    ],
+    "onlyChats": [
+      "oc_test_group_xxx"
+    ],
+    "listenExcludeNames": [
+      "不接的群名关键字"
+    ],
+    "externalGroups": false,
+    "chase": false,
+    "webSend": {
+      "enabled": false
+    }
+  },
+  "principalSession": {
+    "enabled": false,
+    "group": false,
+    "twin": false
+  },
+  "shipOnline": {
+    "chatId": "oc_review_group_xxx",
+    "reviewer": "审核人"
+  }
+}

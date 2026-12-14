@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.acme.lark-poller</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/you/github/lark-bot/runtime/launchd-node.sh</string>
+    <string>/Users/you/github/lark-bot/runtime/lark-bugtable-poller.mjs</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/you/github/acme-web</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Applications/ChatGPT.app/Contents/Resources:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/you/Library/Logs/acme-lark/poller.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/you/Library/Logs/acme-lark/poller.log</string>
+</dict>
+</plist>

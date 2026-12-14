@@ -1,0 +1,224 @@
+[
+  {
+    "file": "lib/lark-drain-restart.mjs",
+    "code": "for (let i = start + 1; i < lines.length && out.length < limit; i += 1) {",
+    "op": "< → <=",
+    "reason": "多走的一步 i === lines.length 时 lines[i] 是 undefined，/^✖ /.test(undefined) 恒为假直接 continue，输出不变（等价变异）"
+  },
+  {
+    "file": "lib/lark-drain-restart.mjs",
+    "code": "if (state.retryKey === diskKeyOf(version) && state.retryAfter && now < state.retryAfter) return { action: 'wait-retry', reason: '自检上次超时或红了一次，等会儿再试' }",
+    "op": "< → <=",
+    "reason": "等价：只在 now 恰好等于 retryAfter 那一毫秒有区别，多等一轮主循环（几秒）再重试没有业务含义"
+  },
+  {
+    "file": "lib/lark-task-status.mjs",
+    "code": "export const intakeDeferred = (task, now = Date.now()) => task.status === 'received' && Boolean(task.intake?.notBefore) && now < Date.parse(task.intake.notBefore)",
+    "op": "< → <=",
+    "reason": "等价：只在 now 恰好等于 notBefore 那一毫秒有区别，延后重分类的截止毫秒不影响行为"
+  },
+  {
+    "file": "lib/lark-doc.mjs",
+    "code": ";(primaryUrls.has(url) ? failures : skipped).push({ url, reason: String(error.message || error).slice(0, 160) })",
+    "op": "|| → &&",
+    "reason": "等价：这里的 error 只来自 spawn / validateSource 抛出的 Error 对象，恒有 message；非 Error 值走不到这条 catch"
+  },
+  {
+    "file": "lib/lark-ai-result.mjs",
+    "code": "if (!line.startsWith('{') || !line.includes('\"result\"')) continue",
+    "op": "|| → &&",
+    "reason": "这行只是跳过明显不是 result 事件的行的快速过滤；变异后多 JSON.parse 几行，仍由下面 event.type === 'result' 判定，返回值不变（等价变异，只影响速度）"
+  },
+  {
+    "file": "lib/lark-executor-doctor.mjs",
+    "code": "rulesError = String(error?.message || error)",
+    "op": "|| → &&",
+    "reason": "只影响体检行里错误原因的展示文字（「Error: x」与「x」），等级判定只看 rulesError 是否为空；且规则上下文构建是直接调用、无法在单测里注入失败（无业务含义）"
+  },
+  {
+    "file": "lib/lark-project-chat-sync.mjs",
+    "code": "export const PROJECT_CHAT_SYNC_MS = Number(process.env.LARK_PROJECT_CHAT_SYNC_MS || 5 * 60 * 1000)",
+    "op": "|| → &&",
+    "reason": "只是同步间隔的环境变量默认值，测试不起定时器；行为由 runProjectChatSync 的用例钉住"
+  },
+  {
+    "file": "lib/lark-project-chat-sync.mjs",
+    "code": "log(`[lark-gateway] 项目群绑定：${events.map((e) => `${e.type} ${e.project || ''} ${e.chatId || ''}`.trim()).join('；')}`)",
+    "op": "|| → &&",
+    "reason": "只影响日志文字的空值占位，无业务含义"
+  },
+  {
+    "file": "lib/lark-project-chat-sync.mjs",
+    "code": ".catch((error) => console.error(`[lark-gateway] 项目群同步异常：${String(error?.message || error).slice(0, 160)}`))",
+    "op": "|| → &&",
+    "reason": "只影响异常日志文字，无业务含义"
+  },
+  {
+    "file": "lib/lark-bug-watch-state.mjs",
+    "code": "export const watchStatePath = () => join(process.env.LARK_RUNTIME_DIR || larkRuntimeDir, 'lark-bug-watch.json')",
+    "op": "|| → &&",
+    "reason": "只是状态文件路径的环境变量默认值，测试一律显式传 path"
+  },
+  {
+    "file": "lib/lark-bug-watch-io.mjs",
+    "code": "throw new Error(`${what} 返回不是 JSON：${String(result.stdout || '').slice(0, 160)}`)",
+    "op": "|| → &&",
+    "reason": "只影响报错文字里的空值占位"
+  },
+  {
+    "file": "lib/lark-bug-watch-io.mjs",
+    "code": "logPath = process.env.LARK_LOG_FILE || null,",
+    "op": "|| → &&",
+    "reason": "日志路径的环境变量默认值，测试显式传 logPath"
+  },
+  {
+    "file": "lib/lark-bug-watch.mjs",
+    "code": "if (!(to > from)) return 0",
+    "op": "> → >=",
+    "reason": "to === from 时继续往下算，每天重叠都是 0，结果相同（等价变异）"
+  },
+  {
+    "file": "lib/lark-bug-watch.mjs",
+    "code": "for (; dayStartMs < to; dayStartMs += DAY_MS) {",
+    "op": "< → <=",
+    "reason": "dayStartMs === to 时多算的那天开工时间晚于 to，重叠为 0（等价变异）"
+  },
+  {
+    "file": "lib/lark-bug-watch.mjs",
+    "code": "const counted = state.mode === 'testing' && gap > 0 && gap <= maxGapMs ? workMsBetween(last, now, cfg, { includeWeekend: true }) : 0",
+    "op": "> → >=",
+    "reason": "gap 为 0 时 workMsBetween(last, last) 恒为 0（等价变异）"
+  },
+  {
+    "file": "lib/lark-ai-result.mjs",
+    "code": "if (typeof report !== 'object' || Array.isArray(report) || !Array.isArray(report.items)) {",
+    "op": "|| → &&",
+    "col": 35,
+    "reason": "等价：「非对象 且 是数组」不可能同时成立，解析出的 JSON 只要 items 是数组就一定是普通对象，抛错集合与原式相同"
+  },
+  {
+    "file": "lib/lark-run-report.mjs",
+    "code": "if (!ids.length || !cwd) return null",
+    "op": "|| → &&",
+    "col": 18,
+    "reason": "等价：ids 为空时 sessionFiles 为 []，cwd 为空时路径落在 projects/null/ 不存在，collectRunEvidence 读到 0 份都返回 null，与守卫一致"
+  },
+  {
+    "file": "lib/lark-chat-context.mjs",
+    "code": "const files = attachments.filter((item) => item.type === 'file').map((item) => item.fileName || '文件')",
+    "op": "|| → &&",
+    "reason": "死分支：parseFetchedMessage / parseTextAndAttachments 从不产出 type:'file' 的附件（lib 里没有生产者），公开 API 不可观测"
+  },
+  {
+    "file": "lib/lark-chat-context.mjs",
+    "code": "const docs = (attachments || []).filter((item) => hasDocAttachment([item]))",
+    "op": "|| → &&",
+    "reason": "死分支：pickEarlierDoc 的条目 attachments 由 parseFetchedMessage 保证是数组，公开 API 不可观测"
+  },
+  {
+    "file": "lib/lark-message.mjs",
+    "code": "if (value == null || value === '') return 0",
+    "op": "|| → &&",
+    "reason": "等价：变异后 null / '' / undefined 走 Number() 分别得 0 / 0 / NaN→Date.parse→0，返回值全是 0"
+  },
+  {
+    "file": "lib/lark-reply-obligation.mjs",
+    "code": "return id && task?.chatId ? load(task.chatId)[id] || null : null",
+    "op": "&& → ||",
+    "col": 12,
+    "reason": "等价：变异后缺 chatId 走 load(undefined)（文件不存在 / 内存模式都是 {}）、缺 id 取 data[null]，结果仍是 null"
+  },
+  {
+    "file": "lib/lark-group-exit.mjs",
+    "code": "const publish = deps.publish || ((args) => publishMarkdownDoc({ ...args, identity: config.docIdentity || 'user' }))",
+    "op": "|| → &&",
+    "col": 104,
+    "reason": "单测不可观测：只在没注入 deps.publish 时走 publishMarkdownDoc 默认 create，NODE_TEST_CONTEXT 下默认 create 固定回 {ok:false} 不看 identity；只有真 lark-cli 能观测"
+  },
+  {
+    "file": "lib/lark-intake-ack.mjs",
+    "code": ".filter((task, index, all) => task && all.indexOf(task) === index)",
+    "op": "&& → ||",
+    "col": 41,
+    "reason": "等价：列表紧接着被 pending() 再过滤（丢 undefined）并由 newestFirst 取唯一一条，留着 undefined 或重复引用不改变选中的任务"
+  },
+  {
+    "file": "lib/lark-principal-channel.mjs",
+    "code": "return value.length > 0 && value.length <= 40 && RELEASE_HELD.test(value)",
+    "op": "> → >=",
+    "reason": "等价：RELEASE_HELD 匹配不了空串，length > 0 只是冗余保护"
+  },
+  {
+    "file": "lib/lark-task-runner.mjs",
+    "code": "const combined = typeof AbortSignal.any === 'function' ? AbortSignal.any([deadline, ...(signal ? [signal] : [])]) : signal || deadline",
+    "op": "|| → &&",
+    "reason": "死分支：Node ≥ 20 的 AbortSignal.any 恒为函数，三元的否定支（signal || deadline）跑不到；前半支由 lark-task-runner.test 的合成信号用例钉住"
+  },
+  {
+    "file": "lib/lark-task-store-stats.mjs",
+    "code": "if (Number.isFinite(age) && age > oldestQueuedAgeMs) oldestQueuedAgeMs = age",
+    "op": "> → >=",
+    "reason": "等价：只在 age 恰好等于当前最大值时多赋一次，赋的是同一个数，oldestQueuedAgeMs 不变"
+  },
+  {
+    "file": "lib/lark-task-store-stats.mjs",
+    "code": "if (minLeaseRemainingMs === null || remaining < minLeaseRemainingMs) minLeaseRemainingMs = remaining",
+    "op": "< → <=",
+    "reason": "等价：只在 remaining 恰好等于当前最小余量时多赋一次，赋的是同一个数，minLeaseRemainingMs 不变"
+  },
+  {
+    "file": "lib/lark-mail-relay.mjs",
+    "code": "const defaultPath = () => (process.env.NODE_TEST_CONTEXT && !process.env.LARK_RUNTIME_DIR ? null : join(larkRuntimeDir, MAIL_RELAY_STATE_FILE))",
+    "op": "&& → ||",
+    "col": 57,
+    "reason": "单测不可观测：larkRuntimeDir 在 import 时已定，设 LARK_RUNTIME_DIR 也指不到临时目录；测它就得往真 runtime 写假台账。与 lark-chat-activity 的 defaultPath 同一写法"
+  },
+  {
+    "file": "lib/lark-latency.mjs",
+    "code": "log(`[lark-gateway] 时延记账写失败（忽略）：${String(error?.message || error).slice(0, 120)}`)",
+    "op": "|| → &&",
+    "reason": "只影响记账写失败时那行日志怎么描述错误（appendFileSync 抛的总是 Error），不影响交付与记账结果；无业务含义"
+  },
+  {
+    "file": "lib/lark-conversation-bundle.mjs",
+    "code": "if (recentCtx.length < fetchedRecent.length) console.log(`[lark-gateway] ${msg.messageId} 群里之前的消息：${fetchedRecent.length} 条里去掉 ${fetchedRecent.length - recentCtx.length} 条 ${recentHours} 小时前的（bot 和本人的话留着）`)",
+    "op": "< → <=",
+    "reason": "只决定没截掉任何消息时要不要多打一行日志（会写「去掉 0 条」），不影响上下文内容"
+  },
+  {
+    "file": "lib/lark-wake-catchup.mjs",
+    "code": "if (at > (seen.get(task.chatId) || 0)) seen.set(task.chatId, at)",
+    "op": "> → >=",
+    "reason": "时刻相等时再写一遍同一个值，结果不变（等价变异）"
+  },
+  {
+    "file": "lib/lark-routes-intake.mjs",
+    "code": "const sent = await say.principal({ config, store, text: sayIntakeFailed({ task, chatLabel: chatLabel(task, { chatNames: config.chatNames || {} }) }), taskId: task.id, kind: 'intake_failed' })",
+    "op": "|| → &&",
+    "reason": "chatNames 缺省与传 {} 对 chatLabel 等价（都查不到群名回落 chatId）；无业务含义"
+  },
+  {
+    "file": "lib/lark-report-render.mjs",
+    "code": "const sign = offset >= 0 ? '+' : '-'",
+    "op": ">= → >",
+    "reason": "只在本机正好是 UTC±0 时有区别（显示成 UTC+0 还是 UTC-0），单测跑在本机时区上测不到；纯展示，时刻本身不变"
+  },
+  {
+    "file": "lib/lark-control-channel.mjs",
+    "code": "if (explicit && !lead) {",
+    "op": "&& → ||",
+    "reason": "非显式续跑的 task 总在库里（锚定来的），resolveDirectiveTarget 回 exact 原样往下走；带 lead 的递归里点名的已是认出来的那条，同样回 exact——两种都只多算一遍、行为不变（等价变异）"
+  },
+  {
+    "file": "lib/lark-control-channel.mjs",
+    "code": "if ((msg.attachments || []).length || MATERIAL_LINK_RE.test(msg.text || '')) return null",
+    "op": "|| → &&",
+    "reason": "变的是 (msg.attachments || [])：normalizeMessage 恒给数组，[] && [] 与 [] || [] 同为空数组，等价变异"
+  },
+  {
+    "file": "lib/lark-feedback-log.mjs",
+    "code": "log(`[lark-feedback] 记账写失败（忽略）：${String(error?.message || error).slice(0, 120)}`)",
+    "op": "|| → &&",
+    "reason": "只影响日志文案：appendFileSync 抛的都是带 message 的 Error，测试注入不出没有 message 的错；记账失败本身已由返回 false 钉住"
+  }
+]

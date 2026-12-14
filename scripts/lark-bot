@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+# Friendly control for the PR-01947 Lark bot (gateway + worker + bug poller).
+# Usage: lark-bot {start [--force]|stop|restart [--force]|status|logs|poll-on|poll-off|poll-stop|doctor [--json]|self-fix {list|apply <id>|discard <id>}|claude-auth [local|proxy]|…}
+set -euo pipefail
+
+REPO="/Users/you/github/acme-web"
+# lark-bot 仓库根：固定默认值，与 runtime/*.plist 里写死的路径一致；env LARK_BOT_ROOT 可覆盖（调试用）。
+# 不按脚本自身位置推导：从别的 worktree 跑本脚本也要控制同一套常驻服务，而不是按 worktree 路径找进程。
+# 进程匹配（pgrep -f）与 plist 来源都以它为准，故仓库位置变更后，旧位置启动的进程要用旧 CLI 停。
+LARK_BOT_ROOT="${LARK_BOT_ROOT:-/Users/you/github/lark-bot}"
+# 本脚本所在目录：status 的渲染件和脚本同处一份（worktree 里 source 这份脚本时用的也是同一个 worktree 的渲染件）。
+LARK_BOT_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUNTIME_DIR="$LARK_BOT_ROOT/runtime"
+GW="$RUNTIME_DIR/lark-gateway.mjs"
+WK="$RUNTIME_DIR/lark-worker.mjs"
+POLLER="$RUNTIME_DIR/lark-bugtable-poller.mjs"
+LOGDIR="$HOME/Library/Logs/acme-lark"
+# gateway 地址：与 lib/lark-constants.mjs 的 defaultGatewayUrl 同一口径（doctor 也认它），沙箱 / 别的实例用 LARK_GATEWAY_URL 指过去。
+GATEWAY_URL="${LARK_GATEWAY_URL:-http://127.0.0.1:3005}"
+HEALTH="$GATEWAY_URL/lark/health"
+TASKS="$GATEWAY_URL/lark/tasks"
+AGENT_DIR="$HOME/Library/LaunchAgents"
+GW_LABEL="com.acme.lark-gateway"
+WK_LABEL="com.acme.lark-worker"
+POLLER_LABEL="com.acme.lark-poller"
+LEGACY_GW_LABEL="com.aven.lark.gateway"
+LEGACY_WK_LABEL="com.aven.lark.worker"
+GW_PLIST="$AGENT_DIR/$GW_LABEL.plist"
+WK_PLIST="$AGENT_DIR/$WK_LABEL.plist"
+POLLER_PLIST="$AGENT_DIR/$POLLER_LABEL.plist"
+SECRET_FILE="$HOME/.config/acme-lark/gateway-secret"
+# claude 鉴权模式：launchd-node.sh 启动时读取；缺失视为 proxy（沿用 claude.env 网关 key）。
+CLAUDE_AUTH_FILE="$HOME/.config/acme-lark/claude-auth"
+DOMAIN="gui/$(id -u)"
+
+mkdir -p "$LOGDIR"
+
+_running() { pgrep -f "$1" >/dev/null 2>&1; }
+_pid() { pgrep -f "$1" 2>/dev/null | head -n 1 || true; }
+_loaded() { launchctl print "$DOMAIN/$1" >/dev/null 2>&1; }
+_launchd_pid() { launchctl print "$DOMAIN/$1" 2>/dev/null | awk '/^\tpid = /{print $3; exit}'; }
+# 起完服务后：launchd 认的那个 pid 之外、跑同一脚本的进程一律停掉（没人托管的孤儿）。
+# 11-28 10:37 排空重启：bootstrap 按 RunAtLoad 拉起一个 worker，紧跟着的 kickstart -k 又起一个，launchd 把前一个
+# 记成 abandoned、没杀掉。两个 worker 一起领任务、一起跑自检（各一份全量单测 + 共用件检查），自检连续超时红了两小时没上线。
+_reap_strays() {
+  local label="$1" script="$2" keep pid strays=""
+  keep="$(_launchd_pid "$label")"
+  [ -n "$keep" ] || return 0
+  for pid in $(pgrep -f "$script" 2>/dev/null || true); do
+    [ "$pid" = "$keep" ] || strays="$strays $pid"
+  done
+  [ -n "$strays" ] || return 0
+  echo "• ${label}：launchd 认 pid ${keep}，另有跑同一脚本的进程${strays}（没人托管），已发 SIGTERM"
+  kill $strays 2>/dev/null || true
+}
+_stop_script() {
+  local script="$1" pids
+  pids="$(pgrep -f "$script" 2>/dev/null || true)"
+  [ -z "$pids" ] || kill $pids 2>/dev/null || true
+}
+
+# 日志轮转：launchd 的 StandardOutPath 只追加、自己不轮转，worker.log 会无上限增长。
+# 只在 start() 顶部调用——此刻旧进程已被 stop() 停掉、log fd 已释放，mv 才安全（进程在跑时
+# mv 会让 launchd 继续写被改名的旧 inode）。每个日志保留 1 代（.1），上限约 2×阈值。
+LOG_ROTATE_BYTES="${LARK_LOG_ROTATE_BYTES:-10485760}"  # 10 MiB
+rotate_logs() {
+  local f size
+  for f in "$LOGDIR"/gateway.log "$LOGDIR"/worker.log "$LOGDIR"/poller.log; do
+    [ -f "$f" ] || continue
+    size="$(/usr/bin/stat -f%z "$f" 2>/dev/null || echo 0)"
+    if [ "$size" -gt "$LOG_ROTATE_BYTES" ]; then
+      mv -f "$f" "$f.1"
+      echo "• rotated $(basename "$f") (${size} bytes) → $(basename "$f").1"
+    fi
+  done
+}
+
+# 打日志尾巴：先读进变量再打，不能直接 tail。排空重启起的本脚本 stdout 就追加在 worker.log 上
+#（lib/lark-drain-restart requestRestartViaScript），BSD tail -n 打完末尾 N 行还接着把读的过程中新追加的内容抄出来；
+# 末尾 N 行超过 4KB 缓冲时输出中途刷回同一个文件，tail 就一直读自己刚写的——12-07 / 12-08 worker 就绪检查超时那次，
+# worker.log 一小时涨到上百 G（12-08 19:23 那个 tail 跑了 18 分钟写了 56G）。
+tail_log() {
+  local snap
+  snap="$(tail -n "$1" "$2" 2>/dev/null)" || true
+  [ -z "$snap" ] || printf '%s\n' "$snap"
+}
+
+ensure_secret() {
+  [ -s "$SECRET_FILE" ] && return
+  umask 077
+  mkdir -p "$(dirname "$SECRET_FILE")"
+  /usr/bin/openssl rand -hex 32 >"$SECRET_FILE.tmp"
+  mv "$SECRET_FILE.tmp" "$SECRET_FILE"
+}
+
+install_agent() {
+  local label="$1" source="$2" target="$3"
+  mkdir -p "$AGENT_DIR"
+  cp "$source" "$target"
+  plutil -lint "$target" >/dev/null
+  # 先 enable 再 bootstrap：被 launchctl disable 过的服务直接 bootstrap 会报「5: Input/output error」
+  # （10-25：acme 三个服务 10-20 拆实例时被禁用，lark-bot start 一直起不来）。
+  launchctl enable "$DOMAIN/$label"
+  if ! _loaded "$label"; then
+    launchctl bootstrap "$DOMAIN" "$target"
+  fi
+  # 排空重启是从 worker（launchd 子进程）里发起的，那种上下文下 kickstart 会报「1: Operation not permitted」：
+  # 11-01 23:16 实发——gateway bootstrap 后 kickstart 失败，set -e 把后面 worker / poller 的安装整段跳过，
+  # worker 停了 10 小时没人知道。bootstrap 本身已按 RunAtLoad 拉起进程，kickstart 失败只记一行，就绪与否交给 wait_until 判。
+  launchctl kickstart -k "$DOMAIN/$label" || echo "• kickstart ${label} 失败（已 bootstrap，由 launchd RunAtLoad 拉起，等就绪）"
+}
+
+START_TIMEOUT_SECONDS="${LARK_BOT_START_TIMEOUT_SECONDS:-120}"
+
+gateway_ready() {
+  curl -sS -m 1 "$HEALTH" 2>/dev/null | /opt/homebrew/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.exit(JSON.parse(s).ok?0:1)}catch{process.exit(1)}})'
+}
+
+worker_ready() {
+  local worker_pid
+  # 按 launchd 认的那个核心跳；pgrep 第一个可能是还没清掉的孤儿（_reap_strays）
+  worker_pid="$(_launchd_pid "$WK_LABEL")"
+  [ -n "$worker_pid" ] || worker_pid="$(_pid "$WK")"
+  [ -n "$worker_pid" ] || return 1
+  curl -sS -m 1 "$HEALTH" 2>/dev/null | LARK_EXPECTED_WORKER_PID="$worker_pid" /opt/homebrew/bin/node -e '
+    let s="";
+    process.stdin.on("data",d=>s+=d).on("end",()=>{
+      try {
+        const h=JSON.parse(s), w=h.worker, expected=Number(process.env.LARK_EXPECTED_WORKER_PID);
+        process.exit(h.ok && w && w.pid===expected && !w.heartbeatStale && !w.codeStale && w.readiness?.ok ? 0 : 1);
+      } catch { process.exit(1); }
+    })'
+}
+
+wait_until() {
+  local label="$1" check="$2" elapsed=0
+  while [ "$elapsed" -lt "$START_TIMEOUT_SECONDS" ]; do
+    if "$check"; then return 0; fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+  echo "✖ ${label} 未在 ${START_TIMEOUT_SECONDS}s 内就绪" >&2
+  return 1
+}
+
+# 先停 worker 并等它退出（它要通过 gateway 把在飞任务交还队列），再停 gateway；
+# 反过来会让任务卡在 running 直到租约过期（livesite 教训 #7）。
+_wait_gone() {
+  local script="$1" i
+  for i in $(seq 1 40); do _running "$script" || return 0; sleep 0.25; done
+  return 1
+}
+stop_core() {
+  launchctl bootout "$DOMAIN/$WK_LABEL" 2>/dev/null || true
+  _wait_gone "$WK" || echo "• worker 10s 内未退出，强制停止（在飞任务靠租约回收）"
+  launchctl bootout "$DOMAIN/$GW_LABEL" 2>/dev/null || true
+  launchctl bootout "$DOMAIN/$LEGACY_WK_LABEL" 2>/dev/null || true
+  launchctl bootout "$DOMAIN/$LEGACY_GW_LABEL" 2>/dev/null || true
+  _stop_script "$WK"
+  _stop_script "$GW"
+}
+
+# 重启前预检（scripts/lark-shared-preflight.mjs）：共用清单读得到、进程内加载的共用逻辑库都能 import 且导出名都在。
+# 不过就不动 launchd（新进程会起不来，让旧进程继续跑），返回非零。--force 跳过。排空重启的自检先跑的也是这个脚本。
+shared_preflight() {
+  if [ "${1:-}" = "--force" ]; then
+    echo "• --force：跳过重启前预检"
+    return 0
+  fi
+  [ -z "${1:-}" ] || { echo "unknown option: ${1}（只认 --force：跳过重启前预检）" >&2; return 2; }
+  # 查的是要被启动的那份代码（LARK_BOT_ROOT）；那边还没有这个脚本（旧版本）就没得查，照常继续。
+  local preflight="$LARK_BOT_ROOT/scripts/lark-shared-preflight.mjs"
+  [ -f "$preflight" ] || { echo "• 重启前预检脚本不在（${preflight}），跳过"; return 0; }
+  node "$preflight"
+}
+
+start() {
+  [ -d "$REPO" ] || { echo "repo not found: $REPO"; exit 1; }
+  local gateway_up worker_up
+  rotate_logs
+  ensure_secret
+  launchctl bootout "$DOMAIN/$LEGACY_WK_LABEL" 2>/dev/null || true
+  launchctl bootout "$DOMAIN/$LEGACY_GW_LABEL" 2>/dev/null || true
+  if ! _loaded "$GW_LABEL"; then _stop_script "$GW"; fi
+  install_agent "$GW_LABEL" "$RUNTIME_DIR/$GW_LABEL.plist" "$GW_PLIST"
+  echo "• gateway supervised by launchd → $LOGDIR/gateway.log"
+  wait_until "gateway" gateway_ready && gateway_up=1 || gateway_up=0
+  _reap_strays "$GW_LABEL" "$GW"
+  if [ "$gateway_up" -eq 0 ]; then
+    tail_log 20 "$LOGDIR/gateway.log"
+    # 11-28 12:51：机器满载（回放台 + Spotlight），gateway 两分钟才监听上，这里原来 stop_core 把整套停了——
+    # 排空重启走到这一步就是 worker 也没了、没人再拉起来。改成和 worker 一样留给 launchd 托着，照常装 worker / poller，最后返回非零。
+    echo "⚠ gateway 未就绪（看上面日志），进程留着由 launchd 托管，照常拉起 worker / poller；要彻底停用 lark-bot stop" >&2
+  fi
+  if ! _loaded "$WK_LABEL"; then _stop_script "$WK"; fi
+  install_agent "$WK_LABEL" "$RUNTIME_DIR/$WK_LABEL.plist" "$WK_PLIST"
+  echo "• worker supervised by launchd  → $LOGDIR/worker.log"
+  wait_until "worker/model" worker_ready && worker_up=1 || worker_up=0
+  _reap_strays "$WK_LABEL" "$WK"
+  if [ "$worker_up" -eq 0 ]; then
+    tail_log 30 "$LOGDIR/worker.log"
+    # 11-02 真机：排空重启期间磁盘又合进了新代码，worker 启动后 codeStale 永远不就绪，这里原来 stop_core 把
+    # gateway / worker / poller 全停了、事件总线也跟着没了，bot 整个失聪直到有人手动 start。
+    # 改成留着进程：launchd KeepAlive 托着，worker 自己的排空重启会处理 stale 代码（gateway 没就绪同样不停，见上）。
+    echo "⚠ worker 未就绪（看上面日志：codeStale / 模型探针 / 心跳），进程留着由 launchd 托管，worker 的排空重启会自行收口；要彻底停用 lark-bot stop" >&2
+    if watch_enabled; then ensure_poller; fi
+    return 1
+  fi
+  [ "$gateway_up" -eq 1 ] || { if watch_enabled; then ensure_poller; fi; return 1; }
+  # 两档调度开着：poller 常驻（平时档也要读通知 / 对账）
+  if watch_enabled; then ensure_poller; fi
+  echo "---"
+  status || true
+}
+
+stop() {
+  stop_core
+  launchctl bootout "$DOMAIN/$POLLER_LABEL" 2>/dev/null || true
+  _stop_script "$POLLER"
+  echo "• stopped gateway + worker + poller"
+}
+
+# bug 发现开没开两档调度（config.bugTable.watch.enabled，aven 2026-11-01 B2）
+watch_enabled() {
+  node -e 'try { const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.exit(c.bugTable?.watch?.enabled === true ? 0 : 1) } catch { process.exit(1) }' "$RUNTIME_DIR/lark-bot.local.json"
+}
+
+ensure_poller() {
+  cd "$REPO" || { echo "repo not found: $REPO"; exit 1; }
+  if _running "$POLLER"; then
+    echo "• poller already running"
+  else
+    install_agent "$POLLER_LABEL" "$RUNTIME_DIR/$POLLER_LABEL.plist" "$POLLER_PLIST"
+    echo "• poller supervised by launchd → $LOGDIR/poller.log"
+    sleep 2
+    _reap_strays "$POLLER_LABEL" "$POLLER"
+  fi
+}
+
+# 两档调度开着时：poller 常驻，poll-on / poll-off 只切「测试中 / 平时」（写 runtime/lark-bug-watch.json，常驻进程下一轮读到）；
+# 读到新 bug 通知自动转测试中、连续一个工作日没有新通知自动回平时。没开时保持老行为：QA 期手动开、空闲 4h 自动收工。
+poll_on() {
+  ensure_poller
+  if watch_enabled; then node "$POLLER" --set-mode testing; fi
+}
+
+poll_off() {
+  if watch_enabled; then node "$POLLER" --set-mode idle; echo "• poller 仍常驻（平时档：读通知 60 分钟 / 对账 120 分钟）；要彻底停用 lark-bot poll-stop"; return; fi
+  poll_stop
+}
+
+poll_stop() {
+  local was_running=0
+  if _running "$POLLER"; then was_running=1; fi
+  launchctl bootout "$DOMAIN/$POLLER_LABEL" 2>/dev/null || true
+  _stop_script "$POLLER"
+  if [ "$was_running" -eq 1 ]; then echo "• poller stopped"; else echo "• poller not running"; fi
+}
+
+# Gateway 写接口密钥必填；环境变量优先，否则读本机 0600 secret 文件。
+SECRET_HDR=()
+if [ -n "${LARK_GATEWAY_SECRET:-}" ]; then
+  SECRET_HDR=(-H "x-lark-gateway-secret: $LARK_GATEWAY_SECRET")
+elif [ -s "$SECRET_FILE" ]; then
+  SECRET_HDR=(-H "x-lark-gateway-secret: $(<"$SECRET_FILE")")
+fi
+
+# 列出所有 failed / blocked 任务（需人工重触发或清理的）
+# GET /lark/tasks 现在同样要求密钥（任务正文/附件本地路径属业务内容），故这里必须带 SECRET_HDR。
+failed() {
+  curl -s -m 5 ${SECRET_HDR[@]+"${SECRET_HDR[@]}"} "$TASKS" 2>/dev/null | node -e '
+    let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+      let tasks=[];try{tasks=(JSON.parse(s).tasks||[])}catch{console.error("gateway DOWN");process.exit(1)}
+      const bad=tasks.filter(t=>t.status==="failed"||t.status==="blocked");
+      if(!bad.length){console.log("(无 failed / blocked 任务)");return}
+      for(const t of bad)console.log(`${t.status.padEnd(7)} ${t.id}  [${t.source||"?"}]  retry=${t.retryCount||0}\n         ${(t.summary||"").slice(0,70)}\n         → ${(t.result||"").replace(/\n/g," ").slice(0,90)}`)
+    })'
+}
+
+# 人工重触发一个 failed/blocked 任务：重置为 queued，worker 下一轮重跑
+retry() {
+  [ -n "${1:-}" ] || { echo "usage: lark-bot retry <taskId>"; exit 1; }
+  curl -s -m 5 -X POST ${SECRET_HDR[@]+"${SECRET_HDR[@]}"} "$TASKS/$1/retry"; echo
+}
+
+receipt_retry() {
+  [ -n "${1:-}" ] || { echo "usage: lark-bot receipt-retry <taskId>"; exit 1; }
+  curl -s -m 5 -X POST ${SECRET_HDR[@]+"${SECRET_HDR[@]}"} "$TASKS/$1/receipt/retry"; echo
+}
+
+# 清理陈旧终态任务。默认清 done；传 --failed 一并清 failed/blocked（注意：poller 运行时会重投 bug 表待处理项）
+clean() {
+  local hours="${1:-0}" statuses='["done"]'
+  if [ "${1:-}" = "--failed" ]; then statuses='["done","failed","blocked"]'; hours="${2:-0}"; fi
+  curl -s -m 5 -X POST ${SECRET_HDR[@]+"${SECRET_HDR[@]}"} -H 'Content-Type: application/json' \
+    -d "{\"olderThanHours\":$hours,\"statuses\":$statuses}" \
+    "$TASKS/prune"; echo
+}
+
+status() {
+  local h t gateway_pid worker_pid poller_pid
+  h="$(curl -sS -m 3 "$HEALTH" 2>/dev/null || true)"
+  # 挂起（waiting_confirmation）明细要 id/正文/催办轮次，只能走**带鉴权**的 /lark/tasks：
+  # health 是可匿名探活端点，不能把任务正文塞进去（同 failed() 的口径）。取不到只降级为一行提示，
+  # 不影响其余状态输出——运维态查看不该因为缺密钥/gateway 抖动而整条命令失效。
+  t="$(curl -s -m 5 ${SECRET_HDR[@]+"${SECRET_HDR[@]}"} "$TASKS" 2>/dev/null || true)"
+  gateway_pid="$(_pid "$GW")"
+  worker_pid="$(_pid "$WK")"
+  poller_pid="$(_pid "$POLLER")"
+
+  # 渲染在 scripts/lark-bot-status.mjs（纯函数 renderStatus，12-07 从这里内联的 node -e 拆出去）：stdin 两行 JSON（health、tasks），其余走环境变量。
+  printf '%s\n%s' "$h" "$t" | \
+    LARK_STATUS_GATEWAY_PID="$gateway_pid" \
+    LARK_STATUS_WORKER_PID="$worker_pid" \
+    LARK_STATUS_POLLER_PID="$poller_pid" \
+    LARK_STATUS_RUNTIME_DIR="$RUNTIME_DIR" \
+    LARK_STATUS_CLAUDE_AUTH="$(_claude_auth_mode)" \
+    LARK_STATUS_GATEWAY_URL="$GATEWAY_URL" \
+    node "$LARK_BOT_SCRIPTS_DIR/lark-bot-status.mjs"
+}
+
+_claude_auth_mode() { cat "$CLAUDE_AUTH_FILE" 2>/dev/null || echo proxy; }
+
+# claude 执行器鉴权一键切换：local=本机钥匙串登录，proxy=claude.env 里的第三方网关 key。
+# 只写模式文件、不改 claude.env；切换后自动 restart，worker 启动探针会真实调用一次 claude 验证新模式。
+claude_auth() {
+  local mode="${1:-}" previous
+  previous="$(_claude_auth_mode)"
+  if [ -z "${mode}" ]; then
+    echo "claude-auth: ${previous}（切换：lark-bot claude-auth local|proxy）"
+    return 0
+  fi
+  case "${mode}" in
+    local|proxy) ;;
+    *) echo "usage: lark-bot claude-auth [local|proxy]"; exit 1 ;;
+  esac
+  (umask 077 && printf '%s\n' "${mode}" > "$CLAUDE_AUTH_FILE")
+  echo "• claude-auth: ${previous} → ${mode}，重启以生效"
+  if ! restart; then
+    echo "✖ 以 claude-auth=${mode} 启动失败（见上方 worker 日志的 Claude 模型就绪检查）；切回：lark-bot claude-auth ${previous}" >&2
+    return 1
+  fi
+}
+
+# 终端结单（网关 lib/lark-close-say.mjs）。--say 是回给群里提问人的那句：回在原消息下、结掉回复义务；已结掉的单也能再带 --say 补一句。
+# 没带 --say 而群里还欠着提问人结论的，结单照常成功，提示打在 stderr（stdout 仍只有网关返回的 JSON）。
+CLOSE_USAGE='usage: lark-bot close <taskId> [cancelled|no_longer_needed|completed_elsewhere] ["<说明>"] [--say "<回给提问人的那句>"]'
+close_task() {
+  local id="${1:-}" reason="" note="" say="" npos=0 out
+  [ -n "$id" ] || { echo "$CLOSE_USAGE"; exit 1; }
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --say)
+        [ -n "${2:-}" ] || { echo "--say 后面要跟回给提问人的那句" >&2; echo "$CLOSE_USAGE" >&2; exit 1; }
+        say="$2"; shift 2 ;;
+      --say=*) say="${1#--say=}"; shift ;;
+      --*) echo "unknown option: $1" >&2; echo "$CLOSE_USAGE" >&2; exit 1 ;;
+      *)
+        npos=$((npos + 1))
+        if [ "$npos" -eq 1 ]; then reason="$1"; elif [ "$npos" -eq 2 ]; then note="$1"; else echo "$CLOSE_USAGE" >&2; exit 1; fi
+        shift ;;
+    esac
+  done
+  # 带了 --say 网关要先把那句发出去（超长还要建文档），多等一会儿。
+  out="$(curl -s -m "$([ -n "$say" ] && echo 90 || echo 5)" -X POST ${SECRET_HDR[@]+"${SECRET_HDR[@]}"} -H 'Content-Type: application/json' \
+    -d "$(node -e 'const [reason, note, say] = process.argv.slice(1); process.stdout.write(JSON.stringify({ closureReason: reason || "completed_elsewhere", note: note || "", operator: "cli", ...(say ? { say } : {}) }))' "$reason" "$note" "$say")" \
+    "$TASKS/$id/close" || true)"
+  echo "$out"
+  printf '%s' "$out" | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      let r = null;
+      try { r = JSON.parse(s); } catch {}
+      if (!r) { console.error("✖ 没拿到网关的返回（gateway 没起 / 超时），结没结上用 lark-bot status 看一眼"); process.exit(1); }
+      if (!r.ok) process.exit(1);
+      if (r.said) console.error(r.said.ok ? "• 那句已回在原消息下" : `⚠ 那句没发出去：${r.said.reason}`);
+      if (r.hint) console.error(`⚠ ${r.hint}`);
+    });'
+}
+
+restart() {
+  # 预检放在 stop 之前：不过的话什么都不动，旧进程继续跑。
+  shared_preflight "${1:-}" || { echo "• 没重启：重启前预检没过，旧进程继续跑（确认要硬来：lark-bot restart --force）" >&2; return 1; }
+  local restore_poller=0
+  if _running "$POLLER"; then restore_poller=1; fi
+  stop
+  sleep 2
+  start
+  # 只恢复进程，不动档位（两档调度下 poll_on 会切「测试中」；重启不该改档，aven 11-01）
+  if [ "$restore_poller" -eq 1 ]; then
+    ensure_poller
+    echo "• restored poller state from before restart"
+  fi
+  # restart 的最终验收无条件执行：即使 poller 原本关闭，也必须让 gateway/worker、
+  # executor/model readiness、代码/配置/规则新鲜度任一异常以非零退出。
+  status
+}
+
+if [ "${LARK_BOT_SOURCE_ONLY:-0}" = "1" ]; then
+  return 0 2>/dev/null || exit 0
+fi
+
+case "${1:-}" in
+  start)    shared_preflight "${2:-}" || { echo "• 没启动：启动前预检没过（确认要硬来：lark-bot start --force）" >&2; exit 1; }; start ;;
+  stop)     stop ;;
+  restart)  restart "${2:-}" ;;
+  status)   status ;;
+  # 运行态体检（lib/lark-doctor.mjs）：有 warn / bad 非零退出。worker 里每小时也跑一次（selfHeal.doctor=false 只关那个）。
+  doctor)   ( cd "$LARK_BOT_ROOT" && LARK_GATEWAY_SECRET="${LARK_GATEWAY_SECRET:-$(cat "$SECRET_FILE" 2>/dev/null || true)}" node scripts/lark-doctor.mjs "${@:2}" ) ;;
+  logs)     tail -n 40 -f "$LOGDIR"/gateway.log "$LOGDIR"/worker.log ;;
+  poll-on)  poll_on ;;
+  poll-off) poll_off ;;
+  poll-stop) poll_stop ;;
+  failed)   failed ;;
+  retry)    retry "${2:-}" ;;
+  # 终端结单：与群里回复卡片「结单」同一个 store 方法（卡片找不到 / 会话替 bot 把活做完时用）。
+  close)    close_task "${@:2}" ;;
+  # 终端续跑：挂起 / 阻塞任务补料后复用原任务重跑（等价于群里回复卡片「继续任务 <id> <补充>」）。
+  resume)
+    [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: lark-bot resume <taskId> \"<补充说明>\""; exit 1; }
+    curl -s -m 5 -X POST ${SECRET_HDR[@]+"${SECRET_HDR[@]}"} -H 'Content-Type: application/json' \
+      -d "$(node -e 'process.stdout.write(JSON.stringify({ supplementText: process.argv[1], operator: "cli" }))' "$3")" \
+      "$TASKS/$2/resume"; echo ;;
+  receipt-retry) receipt_retry "${2:-}" ;;
+  # 会话手发对接 md / 联调阻塞后登记在等谁（scripts/lark-wait.mjs → 网关 /lark/waits）：交给挂起催办，他回了自动结掉。
+  wait)     LARK_GATEWAY_SECRET="${LARK_GATEWAY_SECRET:-$(cat "$SECRET_FILE" 2>/dev/null || true)}" LARK_GATEWAY_URL="$GATEWAY_URL" node "$LARK_BOT_ROOT/scripts/lark-wait.mjs" "${@:2}" ;;
+  clean)    clean "${2:-}" "${3:-}" ;;
+  claude-auth) claude_auth "${2:-}" ;;
+  # 自修工单（lib/lark-self-fix*.mjs）：list / apply <id>（合进运行分支）/ discard <id>
+  self-fix) node "$LARK_BOT_ROOT/scripts/lark-self-fix.mjs" "${@:2}" ;;
+  *) echo "usage: lark-bot {start [--force]|stop|restart [--force]|status|logs|poll-on|poll-off|poll-stop|failed|retry <id>|close <id> [reason] [\"<说明>\"] [--say \"<回给提问人的那句>\"]|resume <id> \"<补充>\"|wait --chat <oc_> --message <om_> --on <ou_…> --item \"<等他答的事>\"|receipt-retry <id>|clean [hours]|clean --failed [hours]|claude-auth [local|proxy]|doctor [--json]|self-fix {list|apply <id>|discard <id>}}"; exit 1 ;;
+esac

@@ -1,0 +1,492 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lark message intent classification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "reading",
+    "decision",
+    "confidence",
+    "deliverable",
+    "forMe",
+    "selfAnswer",
+    "botSelf",
+    "social",
+    "reply",
+    "continues",
+    "relatedTaskId",
+    "topic",
+    "waitsFor",
+    "summary",
+    "reason",
+    "control",
+    "command",
+    "env",
+    "expects",
+    "needs",
+    "replyClaims",
+    "emoji",
+    "remind",
+    "askAnswer",
+    "waitReply",
+    "waitEta",
+    "archiveDecision",
+    "qaCases"
+  ],
+  "properties": {
+    "reading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "to",
+        "act",
+        "refersTo",
+        "wants",
+        "state"
+      ],
+      "properties": {
+        "to": {
+          "type": "string",
+          "enum": [
+            "bot",
+            "principal",
+            "others"
+          ]
+        },
+        "act": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "inform",
+            "instruct",
+            "manage",
+            "social"
+          ]
+        },
+        "refersTo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 120
+        },
+        "wants": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "state": {
+          "type": "string",
+          "maxLength": 120
+        }
+      }
+    },
+    "decision": {
+      "type": "string",
+      "enum": [
+        "bug",
+        "requirement",
+        "api_reply",
+        "question",
+        "ignore"
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "deliverable": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "change",
+        "verification",
+        "answer",
+        null
+      ]
+    },
+    "forMe": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "selfAnswer": {
+      "type": "boolean"
+    },
+    "botSelf": {
+      "type": "boolean"
+    },
+    "social": {
+      "type": "boolean"
+    },
+    "control": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "close",
+        "pause",
+        "reopen",
+        "progress",
+        null
+      ]
+    },
+    "command": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "env",
+        "when",
+        "projectId",
+        "until",
+        "status"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ship",
+            "daily_pause",
+            "daily_resume",
+            "daily_send",
+            "qa_run",
+            "qa_rerun",
+            "correct",
+            "approve_scope",
+            "premail_send",
+            "recall",
+            "follow",
+            "bug_status"
+          ]
+        },
+        "env": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "dev",
+            "test",
+            "pre",
+            "uat",
+            "online",
+            null
+          ]
+        },
+        "when": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "now",
+            "after_change",
+            null
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 20
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 120
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "notIssue",
+            "pending",
+            "inProgress",
+            "done",
+            "deployed",
+            "waiting",
+            null
+          ]
+        }
+      }
+    },
+    "env": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "dev",
+          "test",
+          "pre",
+          "uat",
+          "online"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "expects": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "reply",
+        "report",
+        null
+      ]
+    },
+    "reply": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "continues": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "relatedTaskId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "topic": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 40
+    },
+    "waitsFor": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 120
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "needs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "testData",
+        "browser",
+        "doc",
+        "login"
+      ],
+      "properties": {
+        "testData": {
+          "type": "boolean"
+        },
+        "browser": {
+          "type": "boolean"
+        },
+        "doc": {
+          "type": "boolean"
+        },
+        "login": {
+          "type": "boolean"
+        }
+      }
+    },
+    "replyClaims": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asserts",
+        "source"
+      ],
+      "properties": {
+        "asserts": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 120
+        }
+      }
+    },
+    "emoji": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "OK",
+        "Get",
+        "THUMBSUP",
+        "FISTBUMP",
+        "THANKS",
+        "FINGERHEART",
+        "LAUGH",
+        "GLANCE",
+        null
+      ]
+    },
+    "remind": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "who",
+        "text"
+      ],
+      "properties": {
+        "at": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "who": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    },
+    "askAnswer": {
+      "description": "只在材料里有【bot 在等你答的问题】那块、且本条答了其中一问时按它的说明填 { ask, value }；其余一律 null。它是一个普通字段，不是整份输出的外壳：其它字段都和它并列写在最外层",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "ask",
+        "value"
+      ],
+      "properties": {
+        "ask": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 80
+        }
+      }
+    },
+    "waitReply": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "done",
+        "progress",
+        "other",
+        null
+      ]
+    },
+    "waitEta": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 40
+    },
+    "archiveDecision": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "key",
+        "text",
+        "supersedes"
+      ],
+      "properties": {
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 20
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "supersedes": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 160
+        }
+      }
+    },
+    "qaCases": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "docUrl"
+      ],
+      "properties": {
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 20
+        },
+        "docUrl": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 300
+        }
+      }
+    }
+  }
+}
